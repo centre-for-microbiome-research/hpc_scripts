@@ -1028,6 +1028,44 @@ def test_mqyolo_inner_preserves_exit_status(tmp_path):
     assert p.returncode == 7, p.stdout + p.stderr
 
 
+@pytest.mark.parametrize("fuse, expect_bind", [("1", True), ("0", False)])
+@pytest.mark.parametrize("which", ["mqsandbox", "mqyolo"])
+def test_fuse_device_bound_into_the_container(tmp_path, which, fuse, expect_bind):
+    # squashfuse/fusermount3 need /dev/fuse, which --contain hides; it is bound
+    # in (and the in-container launcher told so) unless MQSANDBOX_FUSE=0.
+    argv = ([str(MQSANDBOX), "--", "true"] if which == "mqsandbox"
+            else [str(MQYOLO), "--no-broker", "claude"])
+    out = _fake_runtime_argv(tmp_path, argv, env={"MQSANDBOX_FUSE": fuse})
+    lines = out.splitlines()
+    has_bind = any(a == "--bind" and b == "/dev/fuse" for a, b in zip(lines, lines[1:]))
+    assert has_bind is expect_bind, out
+    assert ("MQSANDBOX_FUSE=%s" % fuse) in lines, out
+
+
+def _inner_launch_script():
+    p = subprocess.run(
+        ["bash", "-c", 'source %s; printf %%s "$SANDBOX_INNER_LAUNCH"'
+         % shlex.quote(str(SANDBOX_LIB))],
+        text=True, capture_output=True,
+    )
+    assert p.returncode == 0, p.stderr
+    return p.stdout
+
+
+@pytest.mark.parametrize("fuse", ["0", "1"])
+def test_inner_launch_preserves_args_and_exit_status(tmp_path, fuse):
+    # Whether or not it wraps the command in the FUSE namespace, the launcher
+    # must pass the argv through untouched and return the command's status.
+    p = subprocess.run(
+        ["bash", "-c", _inner_launch_script(), "_",
+         "sh", "-c", 'printf "<%s>" "$@"; exit 7', "sh", "a b", "", "c"],
+        text=True, capture_output=True,
+        env={**os.environ, "HOME": str(tmp_path), "MQSANDBOX_FUSE": fuse},
+    )
+    assert p.returncode == 7, p.stdout + p.stderr
+    assert p.stdout == "<a b><><c>", p.stdout
+
+
 def test_mqsandbox_forwards_cuda_visible_devices(tmp_path):
     # PBS sets CUDA_VISIBLE_DEVICES in the job environment to the GPU(s) it
     # allocated; the job inside the sandbox must still see it.
@@ -3479,6 +3517,44 @@ def test_mqsandbox_rw_path_is_writable():
     finally:
         shutil.rmtree(cwd, ignore_errors=True)
         shutil.rmtree(rwdir, ignore_errors=True)
+
+
+
+def _host_has_fuse():
+    return os.path.exists("/dev/fuse") and os.access("/dev/fuse", os.R_OK | os.W_OK)
+
+
+@requires_container
+@pytest.mark.skipif(not _host_has_fuse(), reason="host has no usable /dev/fuse")
+def test_mqsandbox_can_mount_squashfs_but_not_unlock_read_only_mounts():
+    # The session runs in a nested user+mount namespace so squashfuse can mount;
+    # that must not let it make the read-only mounts it inherited writable.
+    cwd = tempfile.mkdtemp(prefix="mqs_cwd_", dir=str(REPO))
+    marker = str(REPO / "MQS_FUSE_RO_MARKER")
+    script = (
+        'command -v unsquashfs >/dev/null && command -v fusermount3 >/dev/null '
+        '&& command -v squashfuse >/dev/null || { echo NOTOOLS; exit 0; }; '
+        'mkdir -p src mnt && echo hello > src/f && mksquashfs src img.sqfs -quiet >/dev/null '
+        '&& squashfuse img.sqfs mnt && echo -n "mounted:" && cat mnt/f && fusermount3 -u mnt '
+        '&& echo UNMOUNTED; '
+        'unsquashfs -q -d un img.sqfs >/dev/null && echo -n "unsquashed:" && cat un/f; '
+        'mount -o remount,rw %s 2>/dev/null; '
+        'echo -n "repo:"; (echo x > %s 2>/dev/null && echo WRITABLE || echo RO)'
+        % (str(REPO), marker)
+    )
+    try:
+        rc, out = _run_in_sandbox(cwd, script)
+        assert rc == 0, out
+        if "NOTOOLS" in out:
+            pytest.skip("ai_tool.sif predates squashfs-tools/squashfuse/fuse3; rebuild it")
+        assert "mounted:hello" in out, out
+        assert "UNMOUNTED" in out, out
+        assert "unsquashed:hello" in out, out
+        assert "repo:RO" in out, out
+    finally:
+        shutil.rmtree(cwd, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            os.unlink(marker)
 
 
 # ---------------------------------------------------------------------------
