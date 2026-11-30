@@ -77,7 +77,7 @@ if __name__ == '__main__':
     user = getpass.getuser()
 
     if args.all:
-        states = ['Q', 'R', 'H', 'S', 'W']
+        states = ['Q', 'R', 'H', 'S', 'W', 'B']  # B = array job with running subjobs
         mode_label = "all"
     elif args.queued:
         states = ['Q']
