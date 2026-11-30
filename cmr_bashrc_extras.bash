@@ -42,7 +42,12 @@ grep -q '/work/microbiome/conda' ~/.bashrc && echo "NOTE: It appears you are usi
 
 # Setup for mqinteractive. If interactive and latest.sh exists, load 'er up.
 # To solve the issue of ssh-to-job to interactive job acting like starting an interactive, we need different logic to test it. Using the $HOSTNAME will work, and we’ll just have to deal with it down the track if we end up getting more interactive hosts
-if ([[ ${PBS_ENVIRONMENT} == "PBS_INTERACTIVE" ]] || [[ ${HOSTNAME} == "cpu1n001" ]] || [[ ${HOSTNAME} == "gpu1n001" ]]) && [[ -f $HOME/.hpc_scripts/mqinteractive_scripts/latest.sh ]]; then
+# Only do this once per job, in the first shell: shells started from it (tmux
+# or screen panes, subshells) inherit MQINTERACTIVE_LATEST_DONE and keep the
+# directory they were started in, instead of all jumping back to where
+# mqinteractive was run.
+if [[ -z ${MQINTERACTIVE_LATEST_DONE:-} ]] && ([[ ${PBS_ENVIRONMENT} == "PBS_INTERACTIVE" ]] || [[ ${HOSTNAME} == "cpu1n001" ]] || [[ ${HOSTNAME} == "gpu1n001" ]]) && [[ -f $HOME/.hpc_scripts/mqinteractive_scripts/latest.sh ]]; then
+    export MQINTERACTIVE_LATEST_DONE=1
     source $HOME/.hpc_scripts/mqinteractive_scripts/latest.sh
 fi
 
