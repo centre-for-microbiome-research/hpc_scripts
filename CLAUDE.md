@@ -317,6 +317,22 @@ Key invariants the tests guard (keep them true):
   forwards `CUDA_VISIBLE_DEVICES` (and `NVIDIA_VISIBLE_DEVICES`,
   `CUDA_DEVICE_ORDER`, `GPU_DEVICE_ORDINAL`) explicitly, since PBS sets it to
   select the allocated GPU.
+- **squashfs images can be mounted inside the sandbox** (`squashfuse IMG DIR`,
+  `fusermount3 -u DIR`; `unsquashfs`/`mksquashfs` too — `squashfs-tools`,
+  `squashfuse` and `fuse3` are in `ai_tool.def`). That takes two things `--contain`
+  otherwise denies: `sandbox_add_fuse_binds` binds the host's `/dev/fuse`, and both
+  scripts launch the in-container command through `SANDBOX_INNER_LAUNCH`, which
+  execs it under `unshare --user --map-current-user --mount --keep-caps` (when
+  `/dev/fuse` is present and the probe succeeds; otherwise plain `exec`). The
+  container process has no capabilities and fusermount3's setuid bit is inert, so
+  without the nested namespace mount(2) is EPERM; with it libfuse mounts directly,
+  and since the caps are ambient the mount works from any shell of the session and
+  is visible session-wide. This grants nothing new — any process in the sandbox
+  can already `unshare -rm` — and inherited mounts are `MNT_LOCKED` by the kernel,
+  so the read-only binds and the credential shadows cannot be remounted rw or
+  unmounted (guarded by
+  `test_mqsandbox_can_mount_squashfs_but_not_unlock_read_only_mounts`, which skips
+  until the SIF is rebuilt with the tools). `MQSANDBOX_FUSE=0` disables both halves.
 - Both mqyolo and mqsandbox auto-mount the per-user scratch defaults when present
   (`sandbox_add_default_scratch_paths` in `_sandbox_common.bash`):
   `/scratch/microbiome/$USER/non_sensitive` read-only and its `scratch` and `tmp`

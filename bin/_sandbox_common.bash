@@ -265,6 +265,69 @@ sandbox_add_gpu_args() {
     return 0
 }
 
+# ---------------------------------------------------------------------------
+# FUSE support (squashfuse / fusermount3 mounting squashfs images).
+#   Two things stop a FUSE mount inside the container, and both are needed:
+#     - the device: `--contain` gives a minimal /dev without /dev/fuse, so we
+#       bind the host's node in (sandbox_add_fuse_binds).
+#     - the privilege: the container process has an empty capability set, and
+#       fusermount3's setuid bit is ignored (the image is mounted nosuid, and no
+#       root is mapped), so mount(2) is EPERM. The in-container command is
+#       therefore started via SANDBOX_INNER_LAUNCH, which execs it under
+#       `unshare --user --map-current-user --mount --keep-caps`: a nested user
+#       namespace owning a fresh mount namespace, with the capabilities made
+#       ambient so they survive every later exec. libfuse then mounts directly
+#       (FUSE is FS_USERNS_MOUNT), so plain `squashfuse IMG DIR` / `fusermount3
+#       -u DIR` work from any shell in the session and the mount is visible to
+#       the whole session (not just one `unshare -rm` subshell).
+#   This grants nothing the sandbox did not already allow: any process inside it
+#   can run `unshare -rm` itself. Capabilities in that namespace only apply to
+#   inodes whose owner is mapped (just the user's own uid), and every mount
+#   inherited from the container's namespace is MNT_LOCKED by the kernel — its
+#   read-only flag cannot be cleared, it cannot be unmounted to reveal what it
+#   covers (e.g. the ~/.ssh shadow), and it cannot be bind-copied without its
+#   children. Network and PID namespaces are untouched.
+#   Mounts made inside are private to the session (and to each queued job, which
+#   gets its own container). MQSANDBOX_FUSE=0 turns both halves off; =1 forces
+#   the bind even if /dev/fuse does not look usable here.
+# ---------------------------------------------------------------------------
+
+# sandbox_host_has_fuse
+#   True when this host has a usable /dev/fuse (or MQSANDBOX_FUSE forces it).
+sandbox_host_has_fuse() {
+    case "${MQSANDBOX_FUSE:-}" in
+        0|no|off|false) return 1 ;;
+        1|yes|on|true|force) return 0 ;;
+    esac
+    [[ -c /dev/fuse && -r /dev/fuse && -w /dev/fuse ]]
+}
+
+# sandbox_add_fuse_binds
+#   Appends a bind of /dev/fuse to BIND_ARGS when the host has one, and exports
+#   MQSANDBOX_FUSE into the container so SANDBOX_INNER_LAUNCH knows whether to
+#   set up the namespace.
+sandbox_add_fuse_binds() {
+    if sandbox_host_has_fuse; then
+        BIND_ARGS+=(--bind /dev/fuse)
+        ENV_ARGS+=(--env "MQSANDBOX_FUSE=1")
+    else
+        ENV_ARGS+=(--env "MQSANDBOX_FUSE=0")
+    fi
+    return 0
+}
+
+# The `bash -c` script both mqyolo and mqsandbox run inside the container, with
+# the real command as "$@": source the shim bashrc, then exec the command —
+# under the FUSE-capable namespace described above when /dev/fuse is present
+# and the image's unshare supports it (probed first; otherwise plain exec, so a
+# host without unprivileged user namespaces still launches).
+# shellcheck disable=SC2016
+SANDBOX_INNER_LAUNCH='[[ -f ~/.bashrc ]] && source ~/.bashrc 2>/dev/null
+if [[ "${MQSANDBOX_FUSE:-0}" != 0 && -c /dev/fuse ]] && _u=(unshare --user --map-current-user --mount --keep-caps) && "${_u[@]}" true 2>/dev/null; then
+    exec "${_u[@]}" "$@"
+fi
+exec "$@"'
+
 # sandbox_looks_like_pixi_cache_dir PATH
 #   Heuristically decide whether PATH is a dedicated pixi/rattler cache dir,
 #   mirroring mqlint's looks_like_pixi_cache_dir(). Used to gate the pixi

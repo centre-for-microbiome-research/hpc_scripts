@@ -1706,6 +1706,10 @@ unset _real_bashrc
 # driver at all inside --contain. No-op on a CPU-only login node.
 sandbox_add_gpu_args
 
+# Bind /dev/fuse and let the session mount squashfs images with squashfuse /
+# fusermount3 (see sandbox_add_fuse_binds / SANDBOX_INNER_LAUNCH).
+sandbox_add_fuse_binds
+
 # Drop duplicate-destination binds (e.g. non-sensitive /work folders re-exposed
 # via --ro-paths over the ro-allow and /proc/mounts binds) so apptainer doesn't
 # warn "destination is already in the mount point list". Last bind per dest wins.
@@ -1730,7 +1734,7 @@ if [[ "$DEBUG" -eq 1 ]]; then
         "${GPU_ARGS[@]+"${GPU_ARGS[@]}"}" \
         "${BIND_ARGS[@]}" "${ENV_ARGS[@]}" \
         --pwd "${CWD}" "${SIF}" \
-        bash -c '[[ -f ~/.bashrc ]] && source ~/.bashrc 2>/dev/null; exec "$@"' _ \
+        bash -c "$SANDBOX_INNER_LAUNCH" _ \
         "${TOOL_CMD}" "${YOLO_ARGS[@]}" "$@" >&2
     echo >&2
 fi
@@ -1742,6 +1746,6 @@ fi
     "${ENV_ARGS[@]}" \
     --pwd "${CWD}" \
     "${SIF}" \
-    bash -c '[[ -f ~/.bashrc ]] && source ~/.bashrc 2>/dev/null; exec "$@"' _ \
+    bash -c "$SANDBOX_INNER_LAUNCH" _ \
     "${TOOL_CMD}" "${YOLO_ARGS[@]}" "$@"
 exit $?

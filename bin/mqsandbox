@@ -94,6 +94,10 @@ sandbox_build_env PIXI_CACHE_DIR RATTLER_CACHE_DIR TERM COLORTERM NO_COLOR \
 # on the node this runs on, i.e. inside the PBS job (see sandbox_add_gpu_args).
 sandbox_add_gpu_args
 
+# Bind /dev/fuse and let the session mount squashfs images with squashfuse /
+# fusermount3 (see sandbox_add_fuse_binds / SANDBOX_INNER_LAUNCH).
+sandbox_add_fuse_binds
+
 # Drop duplicate-destination binds so apptainer doesn't warn "destination is
 # already in the mount point list" (last bind per dest wins; see
 # sandbox_dedupe_binds). Jobs inherit the same --ro-paths that collide in mqyolo.
@@ -105,7 +109,7 @@ if [[ "$DEBUG" -eq 1 ]]; then
         "${GPU_ARGS[@]+"${GPU_ARGS[@]}"}" \
         "${BIND_ARGS[@]}" "${ENV_ARGS[@]}" \
         --pwd "${CWD}" "${SIF}" \
-        bash -c '[[ -f ~/.bashrc ]] && source ~/.bashrc 2>/dev/null; exec "$@"' _ "$@" >&2
+        bash -c "$SANDBOX_INNER_LAUNCH" _ "$@" >&2
     echo >&2
 fi
 
@@ -118,5 +122,5 @@ fi
     "${ENV_ARGS[@]}" \
     --pwd "${CWD}" \
     "${SIF}" \
-    bash -c '[[ -f ~/.bashrc ]] && source ~/.bashrc 2>/dev/null; exec "$@"' _ "$@"
+    bash -c "$SANDBOX_INNER_LAUNCH" _ "$@"
 exit $?
