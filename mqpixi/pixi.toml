@@ -321,8 +321,11 @@ emu = "==3.5.1"
 env = { PYTHONNOUSERSITE = "1" }
 
 # ---------- enrichm-v0-6-5 ----------
+# bioconda's enrichm 0.6.5 omits fuzzywuzzy (imported by synteny_searcher), so
+# `enrichm` fails with ModuleNotFoundError without it.
 [feature.enrichm-v0-6-5.dependencies]
 enrichm = "==0.6.5"
+fuzzywuzzy = "*"
 
 [feature.enrichm-v0-6-5.activation]
 env = { PYTHONNOUSERSITE = "1" }
