@@ -65,46 +65,6 @@ class ExternCalledProcessError(subprocess.CalledProcessError):
                 self.stderr,
                 self.stdout)
 
-def drop_forgotten_dependencies(job_ids):
-    '''
-    Return job_ids without those PBS no longer knows about.
-
-    Snakemake passes every upstream job of this run as a dependency, including
-    ones that finished days ago. Once PBS has purged a job from its history, an
-    afterok on it can never be checked, so PBS ends the dependent job at once
-    (substate 92) without running it. Snakemake only reaches here for a
-    non-immediate submit after those jobs succeeded, and with immediate-submit
-    every dependency was submitted moments ago, so a forgotten job is one that
-    already finished.
-
-    Only IDs that qstat explicitly reports as "Unknown Job Id" are dropped. Any
-    other qstat failure (e.g. server unreachable) keeps the list unchanged.
-    '''
-    if not job_ids:
-        return job_ids
-    try:
-        process = subprocess.run(
-            ['qstat', '-x'] + job_ids,
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-            universal_newlines=True, timeout=120)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        print("snakemake_mqsub: could not check dependencies with qstat ({}), keeping all".format(e), file=sys.stderr)
-        return job_ids
-
-    prefix = 'qstat: Unknown Job Id '
-    unknown = set()
-    for line in process.stderr.splitlines():
-        if line.startswith(prefix):
-            unknown.add(line[len(prefix):].strip().split('.')[0])
-
-    kept = [j for j in job_ids if j.split('.')[0] not in unknown]
-    dropped = [j for j in job_ids if j.split('.')[0] in unknown]
-    if dropped:
-        print("snakemake_mqsub: dropping dependencies no longer in PBS history (already finished): {}".format(
-            ' '.join(dropped)), file=sys.stderr)
-    return kept
-
-
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='snakemake submission script for lyra cluster')
 
@@ -179,11 +139,8 @@ if __name__ == '__main__':
     else:
         extra_mqsub_args = ''
 
-    depend_ids = args.depend.split() if args.depend else []
-    if depend_ids and not (args.dry_run or os.getenv('SNAKEMAKE_MQSUB_DRY_RUN', None) is not None):
-        depend_ids = drop_forgotten_dependencies(depend_ids)
-    if depend_ids:
-        depend = '--depend ' + ' '.join(depend_ids)
+    if args.depend:
+        depend = '--depend ' + args.depend
     else:
         depend = ''
 
